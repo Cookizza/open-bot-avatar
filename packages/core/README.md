@@ -36,7 +36,7 @@ avatar.destroy();
 | `definition` | Required avatar definition. Validate imported data first. |
 | `color`, `eyeColor` | Body and eye colors as `#rgb` or `#rrggbb`, or any CSS color such as `var(--brand)`. Defaults: `#ff6a1a`, `#151515`. |
 | `state` | What the bot is doing: `"idle"` (default), `"thinking"`, `"working"`, `"waiting"`, `"blocked"` or `"done"`, or a [state of your own](#custom-states). Changes ease from the current pose. |
-| `mood` | How the bot feels: `"neutral"` (default), `"happy"` or `"sad"` (drooping eyes and tears; idle, it hangs its head and sobs). It shapes the eyes on top of any state, and the eyes morph from one shape to the next. `"idle"` and `"thinking"` are still accepted here and mean those states. |
+| `mood` | How the bot feels: `"neutral"` (default), `"happy"`, `"sad"` (drooping eyes and tears; idle, it hangs its head and sobs), `"proud"`, `"excited"`, `"curious"`, `"encouraging"`, `"worried"`, `"sleepy"`, `"determined"`, `"cheeky"` or `"embarrassed"`. It shapes the eyes on top of any state, and the eyes morph from one shape to the next. `"idle"` and `"thinking"` are still accepted here and mean those states. |
 | `followPointer` | Follow the mouse, pen or finger on the page. Default: `false`. |
 | `lookAt` | Fixed `{ x, y }` direction, each from -1 to 1 (x right, y down). Overrides the pointer; `null` clears it. |
 | `holdGaze` | Keep the current look direction. Default: `false`. |

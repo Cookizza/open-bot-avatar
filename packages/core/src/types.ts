@@ -34,10 +34,17 @@ export interface AvatarDefinition {
  * exclamation mark); `working` sweeps a band of ribbons round the body every few seconds; `done`
  * celebrates: it turns a few times with ribbons flying, rests, and after a while does it again.
  */
-export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
+export type AvatarState =
+  | 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done'
+  // What a helper does with someone: it listens, talks, reads, marks their work, sleeps, waves, keeps time.
+  | 'listening' | 'talking' | 'reading' | 'marking' | 'sleeping' | 'waving' | 'timing'
+  // Reactions: each plays once from when the state began (see REACTION_SECONDS), then rests as idle does.
+  | 'correct' | 'wrong' | 'nod' | 'shake' | 'surprised';
 
 /** How the bot feels. It shapes the eyes on top of any state; in `idle` a happy bot also hops, and a sad one hangs its head and cries. */
-export type AvatarMood = 'neutral' | 'happy' | 'sad';
+export type AvatarMood =
+  | 'neutral' | 'happy' | 'sad'
+  | 'proud' | 'excited' | 'curious' | 'encouraging' | 'worried' | 'sleepy' | 'determined' | 'cheeky' | 'embarrassed';
 
 /**
  * The single option that came before `state` and `mood`, still accepted: `idle` and `thinking`

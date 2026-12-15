@@ -2,9 +2,9 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { createAnimator } from '../src/animator.ts';
 import { parseHex, toOklch, type Rgb } from '../src/color.ts';
-import { bodyScale, markParts, ribbonPieces, ribbonReach } from '../src/effects.ts';
+import { bodyScale, faceDecals, markParts, ribbonPieces, ribbonReach } from '../src/effects.ts';
 import { examples, getExample } from '../src/examples.ts';
-import { DONE_CYCLE_S, DONE_TURN_S, MOODS, STATES, blendPoses, computePose, hashString, resolveLook } from '../src/motion.ts';
+import { DONE_CYCLE_S, DONE_TURN_S, MOODS, REACTION_SECONDS, STATES, blendPoses, computePose, hashString, resolveLook } from '../src/motion.ts';
 
 const TAU = 2 * Math.PI;
 import { BANG, DOTS, type AvatarMark } from '../src/marks.ts';
@@ -31,7 +31,8 @@ const numbers = (d: string) => (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
 
 describe('state and mood', () => {
   it('lists the six states and the moods, and still reads the single option that came before them', () => {
-    expect(STATES).toEqual(['idle', 'thinking', 'working', 'waiting', 'blocked', 'done']);
+    expect(STATES.slice(0, 6)).toEqual(['idle', 'thinking', 'working', 'waiting', 'blocked', 'done']);
+    expect(STATES).toHaveLength(18);
     expect(MOODS).toContain('happy');
     expect(resolveLook({})).toEqual({ state: 'idle', mood: 'neutral' });
     expect(resolveLook({ motion: 'thinking' })).toEqual({ state: 'thinking', mood: 'neutral' });
@@ -545,5 +546,61 @@ describe('animator states', () => {
       if (last !== null) expect(Math.abs(Math.atan2(Math.sin(yaw - last), Math.cos(yaw - last)))).toBeLessThan(0.25);
       last = yaw;
     }
+  });
+});
+
+describe('helper states, reactions and moods', () => {
+  const numbers = ['yaw', 'pitch', 'roll', 'lift', 'sx', 'sy', 'gazeX', 'gazeY', 'blink', 'squintL', 'squintR', 'tears', 'wide', 'uneven', 'wink', 'blush', 'sparkle', 'zzz'] as const;
+
+  it('gives a finite, drawable pose for every state in every mood, moving and held still', () => {
+    const def = examples[0];
+    for (const state of STATES) for (const mood of MOODS) for (const reducedMotion of [false, true]) for (const time of [0, 0.37, 2.9, 11.3]) {
+      const pose = computePose({ seed: 7, time, state, mood, stateAge: time, reducedMotion });
+      for (const key of numbers) expect(Number.isFinite(pose[key]), `${state}/${mood}/${key}`).toBe(true);
+      for (const v of Object.values(pose.eyes)) expect(v).toBeGreaterThanOrEqual(0);
+      expect(pose.eyes.arc + pose.eyes.slit).toBeLessThanOrEqual(1.0001);
+      expect(pose.sy).toBeGreaterThan(0.8);
+      if (time === 0.37) expect(renderAvatarSvg(def, { state, mood, time, stateAge: time, reducedMotion })).not.toContain('NaN');
+    }
+  });
+
+  it('plays a reaction once from when the state began, then rests as idle does', () => {
+    for (const [state, seconds] of Object.entries(REACTION_SECONDS) as [keyof typeof REACTION_SECONDS, number][]) {
+      const at = (stateAge: number | undefined, reducedMotion = false) => computePose({ seed: 3, time: 5, state, stateAge, reducedMotion });
+      const idle = computePose({ seed: 3, time: 5, state: 'idle', reducedMotion: false });
+      expect(at(seconds + 0.01)).toEqual(idle);
+      expect(at(undefined)).toEqual(idle);
+      expect(at(seconds / 3)).not.toEqual(idle);
+      expect(at(seconds / 3, true)).toEqual(computePose({ seed: 3, time: 5, state: 'idle', reducedMotion: true }));
+      // An avatar that mounts in a reaction does not play it.
+      const first = createAnimator().step({ now: 0, state, mood: 'neutral', pointer: null, bounds: null } as never);
+      expect(first.stateAge).toBeGreaterThanOrEqual(seconds);
+    }
+  });
+
+  it('shapes the face by mood: stern, wide, uneven, blushing, sparkling, winking, heavy lidded', () => {
+    const face = (mood: (typeof MOODS)[number]) => computePose({ seed: 1, time: 0, state: 'blocked', mood, reducedMotion: true });
+    expect(face('determined').eyes.stern).toBeGreaterThan(0.5);
+    expect(face('worried')).toMatchObject({ tears: 0 });
+    expect(face('worried').eyes.sad).toBeGreaterThan(0.5);
+    expect(face('excited').wide).toBeGreaterThan(0);
+    expect(face('curious').uneven).toBeGreaterThan(0);
+    expect(face('embarrassed').blush).toBe(1);
+    expect(face('proud').sparkle).toBeGreaterThan(0);
+    expect(face('cheeky').wink).toBe(1);
+    expect(face('sleepy').eyes.heavy).toBe(1);
+    expect(face('neutral')).toMatchObject({ wide: 0, uneven: 0, wink: 0, blush: 0, sparkle: 0, zzz: 0 });
+    expect(computePose({ seed: 1, time: 0, state: 'sleeping', mood: 'sad', reducedMotion: false })).toMatchObject({ zzz: 1, tears: 0 });
+  });
+
+  it('draws the decals each mood asks for, and none for a plain face', () => {
+    const eyes = [{ x: 40, y: 50, dx: 0, dy: 0, w: 6, h: 12 }, { x: 60, y: 50, dx: 0, dy: 0, w: 6, h: 12 }];
+    const none = { tears: 0, blush: 0, sparkle: 0, zzz: 0 };
+    expect(faceDecals(eyes, none, 1, 0, false)).toEqual([]);
+    expect(faceDecals(eyes, { ...none, blush: 1 }, 1, 0, false).map((d) => d.kind)).toEqual(['blush', 'blush']);
+    expect(faceDecals(eyes, { ...none, zzz: 1 }, 1, 0, true).every((d) => d.kind === 'zee')).toBe(true);
+    expect(faceDecals(eyes, { ...none, zzz: 1 }, 1, 0, true).length).toBeGreaterThan(0);
+    expect(faceDecals(eyes, { ...none, sparkle: 1 }, 1, 0, true).length).toBe(4);
+    for (const d of faceDecals(eyes, { tears: 1, blush: 1, sparkle: 1, zzz: 1 }, 5, 1.3, false)) expect(d.d).toMatch(/^M[-\d. ]+[QCL]/);
   });
 });

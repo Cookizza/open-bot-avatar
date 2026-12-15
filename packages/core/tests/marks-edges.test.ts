@@ -86,7 +86,7 @@ describe('marks and states at the edges', () => {
     const base = computePose({ seed: 1, time: 0, state: { id: 'plain', pose: () => ({}) }, reducedMotion: true });
     const odd = (partial: object) => computePose({ seed: 1, time: 0, state: { id: 'odd', pose: () => partial as never }, reducedMotion: true });
     expect(odd({ marks: undefined, roll: undefined, sx: Number.NaN, lift: 'up', eyes: undefined })).toEqual(base);
-    expect(odd({ eyes: { arc: 1 } }).eyes).toEqual({ arc: 1, slit: 0, sad: 0 });
+    expect(odd({ eyes: { arc: 1 } }).eyes).toEqual({ arc: 1, slit: 0, sad: 0, stern: 0, heavy: 0 });
     expect(odd({ marks: 'none' }).marks).toEqual([]);
     const third: AvatarMark = { id: 'third', parts: () => [part('third')] };
     // Marks without a weight that counts are left out, weights are held to 0..1, one mark per id, in id order.

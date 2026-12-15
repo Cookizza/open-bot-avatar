@@ -448,6 +448,103 @@ function dropPath(x: number, y: number, r: number): string {
   );
 }
 
+/** A four-pointed star about (x, y), `r` to its points. */
+function starPath(x: number, y: number, r: number): string {
+  const p = (px: number, py: number) => `${n2(px)} ${n2(py)}`;
+  const k = 0.16 * r;
+  return (
+    `M${p(x, y - r)}Q${p(x + k, y - k)} ${p(x + r, y)}Q${p(x + k, y + k)} ${p(x, y + r)}` +
+    `Q${p(x - k, y + k)} ${p(x - r, y)}Q${p(x - k, y - k)} ${p(x, y - r)}Z`
+  );
+}
+
+/** A letter Z, `s` square, its top left at (x, y). */
+function zeePath(x: number, y: number, s: number): string {
+  const pts = [[0, 0], [1, 0], [1, 0.24], [0.4, 0.76], [1, 0.76], [1, 1], [0, 1], [0, 0.76], [0.6, 0.24], [0, 0.24]];
+  return `M${pts.map(([px, py]) => `${n2(x + px * s)} ${n2(y + py * s)}`).join('L')}Z`;
+}
+
+/** An ellipse about (x, y). */
+function ovalPath(x: number, y: number, rx: number, ry: number): string {
+  const p = (px: number, py: number) => `${n2(px)} ${n2(py)}`;
+  const kx = 0.5523 * rx, ky = 0.5523 * ry;
+  return (
+    `M${p(x, y - ry)}C${p(x + kx, y - ry)} ${p(x + rx, y - ky)} ${p(x + rx, y)}C${p(x + rx, y + ky)} ${p(x + kx, y + ry)} ${p(x, y + ry)}` +
+    `C${p(x - kx, y + ry)} ${p(x - rx, y + ky)} ${p(x - rx, y)}C${p(x - rx, y - ky)} ${p(x - kx, y - ry)} ${p(x, y - ry)}Z`
+  );
+}
+
+/** What is drawn on the face besides the eyes: each in the face plane of one eye (viewBox units). */
+export interface FaceDecal {
+  kind: 'tear' | 'blush' | 'sparkle' | 'zee';
+  eye: 0 | 1;
+  d: string;
+  box: Box;
+  alpha: number;
+}
+
+/** An eye as the decals need it: where it sits, how far its gaze has moved it, and its neutral size. */
+export interface DecalEye { x: number; y: number; dx: number; dy: number; w: number; h: number }
+
+/** Where the sparkles sit, from an eye's centre in eye widths and heights, and how big each is (eye widths). */
+const SPARKLES = [
+  { eye: 0, x: -1.9, y: -0.95, r: 0.62 },
+  { eye: 1, x: 2.0, y: -0.6, r: 0.5 },
+  { eye: 1, x: 1.1, y: -1.5, r: 0.34 },
+  { eye: 0, x: -1.3, y: 0.9, r: 0.3 },
+] as const;
+const SPARKLE_S = 1.5;
+const ZEE_S = 3.3;
+
+/**
+ * Everything on the face at one moment: tears under the eyes, a blush on each cheek, sparkles
+ * round the face and the Zs of a sleeper drifting up from it. Each amount is 0..1. Held still
+ * (reduced motion), each shows at a moment that reads.
+ */
+export function faceDecals(
+  eyes: readonly DecalEye[],
+  amounts: { tears: number; blush: number; sparkle: number; zzz: number },
+  seed: number,
+  time: number,
+  still: boolean,
+): FaceDecal[] {
+  const out: FaceDecal[] = [];
+  if (eyes.length < 2) return out;
+  const phase = (seed % 97) / 97;
+  if (amounts.blush > 0.01) {
+    eyes.forEach((e, i) => {
+      const side = i ? 1 : -1, rx = e.w * 0.8, ry = e.w * 0.42;
+      const x = e.x + side * e.w * 0.75, y = e.y + e.h * 0.78;
+      out.push({ kind: 'blush', eye: i ? 1 : 0, d: ovalPath(x, y, rx, ry), box: { x: x - rx, y: y - ry, w: 2 * rx, h: 2 * ry }, alpha: amounts.blush });
+    });
+  }
+  for (const t of tearDrops(eyes.map((e) => ({ x: e.x + e.dx, y: e.y + e.dy, w: e.w, h: e.h })), amounts.tears, seed, time, still)) {
+    out.push({ kind: 'tear', ...t });
+  }
+  if (amounts.sparkle > 0.01) {
+    SPARKLES.forEach((s, i) => {
+      const e = eyes[s.eye];
+      const into = still ? 0.5 : (((time / SPARKLE_S + phase + i * 0.29) % 1) + 1) % 1;
+      const twinkle = Math.sin(Math.PI * into) ** 2;
+      const r = e.w * s.r * (0.35 + 0.65 * twinkle);
+      const x = e.x + s.x * e.w, y = e.y + s.y * e.h;
+      const alpha = amounts.sparkle * twinkle;
+      if (alpha > 0.02) out.push({ kind: 'sparkle', eye: s.eye, d: starPath(x, y, r), box: { x: x - r, y: y - r, w: 2 * r, h: 2 * r }, alpha });
+    });
+  }
+  if (amounts.zzz > 0.01) {
+    const e = eyes[1];
+    for (let i = 0; i < 3; i++) {
+      const into = still ? (i + 0.6) / 3 : (((time / ZEE_S + phase + i / 3) % 1) + 1) % 1;
+      const size = e.w * (0.55 + 0.95 * into);
+      const x = e.x + e.w * (1.5 + 1.9 * into) + e.w * 0.35 * Math.sin(into * 6.3), y = e.y - e.h * (0.9 + 1.7 * into) - size;
+      const alpha = amounts.zzz * Math.min(1, into * 5) * Math.min(1, (1 - into) * 3);
+      if (alpha > 0.02) out.push({ kind: 'zee', eye: 1, d: zeePath(x, y, size), box: { x, y, w: size, h: size }, alpha });
+    }
+  }
+  return out;
+}
+
 /**
  * The tears of a sad bot at one moment: under each eye a drop wells up at the lower lid, runs
  * down the cheek and fades, the two eyes out of step. `eyes` are the eyes as drawn (centre with

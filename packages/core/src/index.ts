@@ -10,7 +10,7 @@ export {
   DEFAULT_EYE_COLOR,
 } from './render.ts';
 export type { AvatarFrame, EyeMark, FramePath, FrameShape, Matrix, SceneFrame, SurfaceEye } from './render.ts';
-export { BASE_PITCH, BASE_YAW, DONE_CYCLE_S, DONE_TURN_S, MOODS, STATES, blendPoses, computePose, isMood, isState, resolveLook, stateDefinition } from './motion.ts';
+export { BASE_PITCH, BASE_YAW, DONE_CYCLE_S, DONE_TURN_S, MOODS, REACTION_SECONDS, STATES, blendPoses, computePose, isMood, isState, resolveLook, stateDefinition } from './motion.ts';
 export type { AvatarStateDefinition, EyeLook, Pose, PoseInput, StateContext } from './motion.ts';
 export type { AvatarMark, MarkContext, MarkPart, PoseMark } from './marks.ts';
 export { MOOD_MS, moodProgress, settleMood } from './mood.ts';

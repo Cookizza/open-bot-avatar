@@ -63,7 +63,8 @@ avatar.destroy();
 | `definition` | The avatar. Required. |
 | `color`, `eyeColor` | `#rgb`, `#rrggbb` or any CSS color. Default: `#ff6a1a`, `#151515`. |
 | `state` | What the bot is doing: `"idle"` (default), `"thinking"`, `"working"`, `"waiting"`, `"blocked"` or `"done"`, or a [state of your own](#custom-states). |
-| `mood` | How it feels: `"neutral"` (default), `"happy"` or `"sad"` (drooping eyes and tears). It shapes the eyes on any state. |
+| `mood` | How it feels: `"neutral"` (default), `"happy"`, `"sad"` (drooping eyes and tears), `"proud"`, `"excited"`, `"curious"`, `"encouraging"`, `"worried"`, `"sleepy"`, `"determined"`, `"cheeky"` or `"embarrassed"`. It shapes the eyes on any state. |
+| `state` (fork) | Besides the six upstream states: `"listening"`, `"talking"`, `"reading"`, `"marking"`, `"sleeping"`, `"waving"` and `"timing"`, and the one-off reactions `"correct"`, `"wrong"`, `"nod"`, `"shake"` and `"surprised"`, which play once (`REACTION_SECONDS`) and then rest as idle. |
 | `followPointer` | Look at the mouse or finger. Default: `false`. |
 | `lookAt` | A fixed look direction, `{ x, y }` from -1 to 1. Wins over the pointer. |
 | `holdGaze` | Keep looking where it looks now. Default: `false`. |

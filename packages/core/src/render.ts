@@ -21,7 +21,7 @@
  */
 import { mix, oklch, parseHex, toHex, toOklch } from './color.ts';
 import type { Rgb } from './color.ts';
-import { bodyScale, markParts, ribbonPieces, ribbonReach, rimOf, tearDrops } from './effects.ts';
+import { bodyScale, faceDecals, markParts, ribbonPieces, ribbonReach, rimOf } from './effects.ts';
 import type { Rim } from './effects.ts';
 import type { Box } from './effects.ts';
 import { eyePath, plainLook } from './eyes.ts';
@@ -380,11 +380,15 @@ function eyeStates(p: Prepared, pose: Pose): [EyeState, EyeState] {
   const dx = pose.gazeX * (pose.gazeX >= 0 ? r.right : r.left) * GAZE_X * s;
   const dy = pose.gazeY * (pose.gazeY >= 0 ? r.down : r.up) * GAZE_Y * s;
   const centers = eyeCenters(p.def.eyes);
-  const plain = plainLook(pose.eyes);
   return ([0, 1] as const).map((i) => {
     const squint = i === 0 ? pose.squintL : pose.squintR;
-    const open = Math.max(h * Math.max(0.09, (1 - pose.blink) * (1 - squint * 0.4)), w * 0.55);
-    return { x: centers[i][0], y: centers[i][1], w, h, dx, dy, open, shift: (h - open) * 0.18, look: pose.eyes, side: i === 0 ? -1 : 1, plain };
+    // Wide eyes grow both; uneven ones grow the right and shrink the left a little, as a raised brow does.
+    const grow = Math.max(0.5, 1 + pose.wide + (i === 1 ? pose.uneven : -0.4 * pose.uneven));
+    const ew = w * grow, eh = h * grow;
+    // A wink turns the right eye into the happy arc.
+    const look = i === 1 && pose.wink > 0 ? { ...pose.eyes, arc: Math.max(pose.eyes.arc, Math.min(1, pose.wink)), slit: pose.eyes.slit * (1 - Math.min(1, pose.wink)) } : pose.eyes;
+    const open = Math.max(eh * Math.max(0.09, (1 - pose.blink) * (1 - squint * 0.4)), ew * 0.55);
+    return { x: centers[i][0], y: centers[i][1], w: ew, h: eh, dx, dy, open, shift: (eh - open) * 0.18, look, side: i === 0 ? -1 : 1, plain: plainLook(look) };
   }) as [EyeState, EyeState];
 }
 
@@ -555,7 +559,7 @@ export function liveTransform(definition: AvatarDefinition, options: RenderOptio
   const { color, ink } = colors(options);
   const v = viewBasis(pose.yaw, pose.pitch);
   const root = rootMatrix(pose, p.vol.bounds);
-  const hasOverlay = pose.ribbons > 0.01 || pose.marks.length > 0 || pose.tears > 0.01;
+  const hasOverlay = pose.ribbons > 0.01 || pose.marks.length > 0 || pose.tears > 0.01 || pose.blush > 0.01 || pose.sparkle > 0.01 || pose.zzz > 0.01;
   const states = eyeStates(p, pose);
   const eyes: SurfaceEye[] = states.map((e) => ({
     mark: eyeMark({ ...e, dx: 0, dy: 0 }),
@@ -691,13 +695,21 @@ function markId(shape: string): string {
 }
 
 /** A tear's colours from its point to its bulb: near white, to a pale blue that reads on any body. */
-const TEAR_STOPS = [[246, 252, 255], [196, 230, 255], [140, 200, 250]] as const;
+const DECAL_STOPS = {
+  tear: [[246, 252, 255], [196, 230, 255], [140, 200, 250]],
+  blush: [[255, 120, 150], [255, 120, 150], [255, 120, 150]],
+  sparkle: [[255, 255, 255], [255, 250, 215], [255, 236, 150]],
+  zee: [[255, 255, 255], [226, 240, 255], [190, 220, 255]],
+} as const;
 
 function tearsOf(p: Prepared, pose: Pose, states: readonly EyeState[], time: number, still: boolean, body: number): Effects['tears'] {
   if (body <= 0) return [];
-  const eyes = states.map((e) => ({ x: e.x + e.dx, y: e.y + e.dy, w: e.w, h: e.h }));
-  return tearDrops(eyes, pose.tears * body, p.seed, time, still).map((t) => {
-    const stops = TEAR_STOPS.map(([r, g, b]) => `rgba(${r},${g},${b},${f(0.95 * t.alpha)})`);
+  // Decals keep the eyes' own size whatever a mood does to them, so they sit the same on every face.
+  const s = p.vol.eyeScale;
+  const eyes = states.map((e) => ({ x: e.x, y: e.y, dx: e.dx, dy: e.dy, w: EYE_W * s, h: EYE_H * s }));
+  const amounts = { tears: pose.tears * body, blush: pose.blush * body, sparkle: pose.sparkle * body, zzz: pose.zzz * body };
+  return faceDecals(eyes, amounts, p.seed, time, still).map((t) => {
+    const stops = DECAL_STOPS[t.kind].map(([r, g, b]) => `rgba(${r},${g},${b},${f((t.kind === 'blush' ? 0.5 : 0.95) * t.alpha)})`);
     return { eye: t.eye, d: t.d, box: t.box, fill: stops[1], gradient: { x1: t.box.x, y1: t.box.y, x2: t.box.x, y2: t.box.y + t.box.h, stops } };
   });
 }

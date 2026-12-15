@@ -79,14 +79,20 @@ function pill(cx: number, cy: number, w: number, h: number): Point[] {
 const SAD = { inner: 0.04, outer: 0.5 } as const;
 
 /** The pill under a sad lid: a straight slant, low on the outside, `k` (0..1) of the way down. */
-function droop(pts: Point[], e: EyeSpot, k: number): Point[] {
+function droop(pts: Point[], e: EyeSpot, k: number, lid: { inner: number; outer: number } = SAD): Point[] {
   if (k <= 0) return pts;
   const top = e.y + e.shift - e.open / 2, side = e.side ?? 1;
   return pts.map(([x, y]) => {
     const out = clamp((((x - e.x) / (e.w / 2)) * side + 1) / 2, 0, 1);
-    return [x, Math.max(y, top + e.open * k * (SAD.inner + (SAD.outer - SAD.inner) * out))];
+    return [x, Math.max(y, top + e.open * k * (lid.inner + (lid.outer - lid.inner) * out))];
   });
 }
+
+/** A stern eye's lid is the sad one the other way round: low on the inside, like a set brow. */
+const STERN = { inner: 0.46, outer: 0.02 } as const;
+
+/** A heavy lid hangs level across the eye, as it does on a sleepy one. */
+const HEAVY = { inner: 0.44, outer: 0.44 } as const;
 
 /** The happy arc as an outline: its stroke's two edges and round ends, from the top centre, clockwise. */
 function arc(e: EyeSpot): Point[] {
@@ -127,13 +133,13 @@ function slit(e: EyeSpot): Point[] {
 /** Whether a look is exactly the plain pill or exactly the happy arc: those are drawn as before. */
 export function plainLook(look: EyeLook): 'pill' | 'arc' | null {
   if (look.arc >= 1) return 'arc';
-  return look.arc <= 0 && look.slit <= 0 && !(look.sad > 0) ? 'pill' : null;
+  return look.arc <= 0 && look.slit <= 0 && !(look.sad > 0) && !(look.stern > 0) && !(look.heavy > 0) ? 'pill' : null;
 }
 
 /** The outline of one eye, closed, clockwise from the top: the pill (drooped where the look is sad), the arc and the slit mixed by the look. */
 export function eyeOutline(look: EyeLook, e: EyeSpot): Point[] {
   const a = clamp(look.arc, 0, 1), s = clamp(look.slit, 0, 1 - a);
-  const shapes: [number, Point[]][] = [[1 - a - s, droop(pill(e.x, e.y + e.shift, e.w, e.open), e, clamp(look.sad ?? 0, 0, 1))], [a, arc(e)], [s, slit(e)]];
+  const shapes: [number, Point[]][] = [[1 - a - s, droop(droop(droop(pill(e.x, e.y + e.shift, e.w, e.open), e, clamp(look.sad ?? 0, 0, 1)), e, clamp(look.stern ?? 0, 0, 1), STERN), e, clamp(look.heavy ?? 0, 0, 1), HEAVY)], [a, arc(e)], [s, slit(e)]];
   const out: Point[] = Array.from({ length: STEPS }, () => [0, 0]);
   for (const [weight, shape] of shapes) {
     if (weight <= 0) continue;
