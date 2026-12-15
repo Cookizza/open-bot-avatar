@@ -36,6 +36,11 @@
       "open-bot-avatar/source": "./src/dom/materials/smooth.ts",
       "types": "./dist/dom/materials/smooth.d.ts",
       "default": "./dist/dom/materials/smooth.js"
+    },
+    "./materials/matte": {
+      "open-bot-avatar/source": "./src/dom/materials/matte.ts",
+      "types": "./dist/dom/materials/matte.d.ts",
+      "default": "./dist/dom/materials/matte.js"
     }
   },
   "files": ["dist", "src"],

@@ -52,7 +52,7 @@ void main() {
   vec3 n = normalize(normal), p = position;
   vec3 rounded = (position - pivot) / extent;
   // Broadly bend the lighting normals across flat front faces of inflated paths.
-  vec3 shadingNormal = normalize(n + .78 * rounded);
+  vec3 shadingNormal = normalize(n + .32 * rounded);
 
   vec2 uv;
   vec3 local;
@@ -76,12 +76,39 @@ precision highp float;
 precision highp int;
 uniform vec3 color, ink;
 uniform mat3 view;
+uniform float sheen; // 1 satin, 0 matte and grained
 in vec3 P, N, V;
 out vec4 result;
+
+float hash(vec3 p) {
+  p = fract(p * .3183099 + vec3(.71, .113, .419));
+  p *= 17.;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+// Smooth noise over the surface, 0..1.
+float noise(vec3 p) {
+  vec3 i = floor(p), f = fract(p);
+  f = f * f * (3. - 2. * f);
+  return mix(
+    mix(mix(hash(i), hash(i + vec3(1., 0., 0.)), f.x), mix(hash(i + vec3(0., 1., 0.)), hash(i + vec3(1., 1., 0.)), f.x), f.y),
+    mix(mix(hash(i + vec3(0., 0., 1.)), hash(i + vec3(1., 0., 1.)), f.x), mix(hash(i + vec3(0., 1., 1.)), hash(i + vec3(1., 1., 1.)), f.x), f.y),
+    f.z);
+}
+// The matte surface's grain: a fine tooth over broader, softer mottling, around 0.
+float grain(vec3 p) {
+  return .55 * (noise(p * 2.6) - .5) + .30 * (noise(p * 1.1 + 7.) - .5) + .25 * (noise(p * .34 + 19.) - .5);
+}
 ${socketField}
 
 void main() {
   vec3 n = normalize(N);
+  float matte = 1. - sheen;
+  // The grain tilts the surface a little, so it catches the light as a rough solid does.
+  if (matte > 0.) {
+    float g = grain(P), e = .35;
+    vec3 slope = vec3(grain(P + vec3(e, 0., 0.)), grain(P + vec3(0., e, 0.)), grain(P + vec3(0., 0., e))) - g;
+    n = normalize(n - matte * .55 * (view * slope) / e);
+  }
   // The key light sits up and to the left of the viewer, as it does for the other materials.
   vec3 light = normalize(vec3(-.52, -.83, .62));
   float diffuse = dot(n, light);
@@ -109,7 +136,9 @@ void main() {
 
   // A satin finish: one broad, soft highlight with a small brighter core.
   float ndh = max(0., dot(n, normalize(light + vec3(0., 0., 1.))));
-  float highlight = .15 * pow(ndh, 14.) + .11 * pow(ndh, 64.);
+  float highlight = sheen * (.15 * pow(ndh, 14.) + .11 * pow(ndh, 64.)) + matte * .05 * pow(ndh, 5.);
+  // A matte surface is a touch chalkier, and its grain shows as light and dark flecks.
+  body = mix(body, body * (1. + .16 * grain(P * 1.7 + 3.)) + tint * .02, matte);
 
   // The dimple around an eye is shaded, most where it meets the bead.
   float crease = 1. - smoothstep(-.10, 1.7, d);

@@ -60,6 +60,35 @@ const MESH_CELLS: readonly (readonly [scale: number, cell: number])[] = [[1.2, 3
 /** From this many pixels per viewBox unit, the body is drawn from the triangles refined around the eyes. */
 const FINE_SOCKETS = 1.92;
 
+/** A part keeps this much of its edge fillet: less gives a flatter face and straighter sides. */
+const FILLET = 0.45;
+/** A round (revolved) part becomes a slab, which keeps more of its fillet so it doesn't turn into a puck. */
+const ROUND_FILLET = 0.6;
+/** Deepest slab a round part becomes, viewBox units: as deep as an inflated part may be. */
+const SLAB_DEPTH = 30;
+
+const squares = new WeakMap<MaterialShape, MaterialShape>();
+
+/**
+ * The shape with tighter edge fillets, so it reads as a slab with rounded edges, not a pillow or
+ * a ball. The eyes then sit on the flat face, so their host depth is the face's.
+ */
+function squared(shape: MaterialShape): MaterialShape {
+  if (!('parts' in shape)) return shape;
+  let found = squares.get(shape);
+  if (!found) {
+    const parts = shape.parts.map((part) => {
+      if (part.kind === 'inflate') return { ...part, rxy: part.rxy * FILLET, rz: part.rz * FILLET };
+      const depth = Math.min(part.depth, SLAB_DEPTH);
+      return { ...part, kind: 'inflate' as const, depth, rxy: Math.min(part.thickness, depth) * 0.45 * ROUND_FILLET, rz: depth * 0.425 * ROUND_FILLET };
+    });
+    const face = parts[shape.eyePart].depth / 2;
+    found = { ...shape, parts, eyeZ: [face, face] };
+    squares.set(shape, found);
+  }
+  return found;
+}
+
 /** A shape's surface on the GPU, in cells of one width. */
 interface Surface {
   vertexArray: WebGLVertexArrayObject;
@@ -119,7 +148,10 @@ function colorReader(): (color: string) => Rgb {
   };
 }
 
-type Renderer = (shape: MaterialShape, view: ViewBasis, look: SmoothLook, scale: number) => SmoothImage | null;
+/** How the surface is finished: 1 is a satin sheen, 0 a matte, grained surface like clay. */
+export type Sheen = 0 | 1;
+
+type Renderer = (shape: MaterialShape, view: ViewBasis, look: SmoothLook, scale: number, sheen: Sheen) => SmoothImage | null;
 
 /** Null without WebGL2. Throws if the shaders don't compile. */
 function createRenderer(onContextRestored: () => void): Renderer | null {
@@ -138,7 +170,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   const u = {
     view: uniform('view'), pivot: uniform('pivot'), extent: uniform('extent'), radius: uniform('radius'),
-    color: uniform('color'), ink: uniform('ink'), eyeRegion: uniform('eyeRegion[0]'), eyeSize: uniform('eyeSize[0]'),
+    sheen: uniform('sheen'), color: uniform('color'), ink: uniform('ink'), eyeRegion: uniform('eyeRegion[0]'), eyeSize: uniform('eyeSize[0]'),
   };
   gl.uniform1i(uniform('eyeField'), 0);
   gl.enable(gl.DEPTH_TEST);
@@ -172,7 +204,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
   };
   /** Position and normal per vertex. Sockets are only refined in a mesh drawn large enough to show them. */
   const surface = (shape: MaterialShape, cell: number): Surface => {
-    const mesh = buildMesh(shape, { cell, sockets: cell <= 2, roots: false });
+    const mesh = buildMesh(squared(shape), { cell, sockets: cell <= 2, roots: false });
     const vertexArray = gl.createVertexArray();
     gl.bindVertexArray(vertexArray);
     const vertices = buffer(gl.ARRAY_BUFFER, mesh.vertices);
@@ -210,7 +242,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     let geometry = geometries.get(shape);
     if (geometry) geometries.delete(shape);
     else {
-      const b = shape.bounds, rx = (b.maxX - b.minX) / 2, ry = (b.maxY - b.minY) / 2, rz = halfDepth(shape);
+      const b = shape.bounds, rx = (b.maxX - b.minX) / 2, ry = (b.maxY - b.minY) / 2, rz = halfDepth(squared(shape));
       geometry = {
         surfaces: new Map(), cx: b.minX + rx, cy: b.minY + ry, extent: [rx, ry, rz],
         radius: Math.ceil(Math.hypot(rx, ry, rz) + REACH), usedAt: 0,
@@ -251,7 +283,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
 
   const readColor = colorReader();
   const shown = {
-    geometry: null as Geometry | null, view: null as ViewBasis | null, pixels: 0, color: '', ink: '',
+    geometry: null as Geometry | null, view: null as ViewBasis | null, pixels: 0, sheen: -1, color: '', ink: '',
     regions: new Float32Array(8), contours: ['', ''],
   };
   let resetQueued = false;
@@ -264,7 +296,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     });
   };
 
-  return (shape, view, look, scale) => {
+  return (shape, view, look, scale, sheen) => {
     if (gl.isContextLost()) return null;
     const cell = MESH_CELLS.find(([upTo]) => scale <= upTo)?.[1] ?? STEP;
     const geometry = geometryOf(shape);
@@ -276,7 +308,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     const image = { canvas, x: 0, y: canvas.height - pixels, size: pixels, cx, cy, radius };
 
     // The sockets: where each eye is, and its contour's distance tile.
-    const eyeZ = 'eyeZ' in shape ? shape.eyeZ : [];
+    const slab = squared(shape), eyeZ = 'eyeZ' in slab ? slab.eyeZ : [];
     regions.fill(0);
     const contours = ['', ''];
     look.eyes.forEach(({ mark, dx, dy }, slot) => {
@@ -292,7 +324,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
       ? Math.abs(view.cY - shown.view.cY) + Math.abs(view.sY - shown.view.sY) + Math.abs(view.sP - shown.view.sP) + Math.abs(view.cP - shown.view.cP)
       : Infinity;
     if (
-      shown.geometry === geometry && shown.pixels === pixels && shown.color === look.color && shown.ink === look.ink &&
+      shown.geometry === geometry && shown.pixels === pixels && shown.sheen === sheen && shown.color === look.color && shown.ink === look.ink &&
       contours.every((key, slot) => key === shown.contours[slot]) && regions.every((value, i) => value === shown.regions[i]) &&
       turn < SAME_VIEW / (radius * scale)
     ) {
@@ -301,6 +333,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     shown.geometry = geometry;
     shown.view = view;
     shown.pixels = pixels;
+    shown.sheen = sheen;
     shown.color = look.color;
     shown.ink = look.ink;
     shown.regions.set(regions);
@@ -321,6 +354,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     gl.uniform3f(u.pivot, cx, cy, 0);
     gl.uniform3fv(u.extent, geometry.extent);
     gl.uniform1f(u.radius, radius);
+    gl.uniform1f(u.sheen, sheen);
     // Rotation by yaw, then pitch, as columns.
     gl.uniformMatrix3fv(u.view, false, [view.cY, view.sY * view.sP, -view.sY * view.cP, 0, view.cP, view.sP, view.sY, -view.cY * view.sP, view.facing]);
 
@@ -342,7 +376,7 @@ let renderer: Renderer | null | undefined;
  * Render `shape` under `view` at `scale` pixels per viewBox unit. Null where smooth can't be
  * drawn (no WebGL2, or its context is lost): the caller paints flat instead.
  */
-export function renderSmooth(shape: MaterialShape, view: ViewBasis, look: SmoothLook, scale: number): SmoothImage | null {
+export function renderSmooth(shape: MaterialShape, view: ViewBasis, look: SmoothLook, scale: number, sheen: Sheen = 1): SmoothImage | null {
   if (renderer === undefined) {
     renderer = null;
     try {
@@ -356,5 +390,5 @@ export function renderSmooth(shape: MaterialShape, view: ViewBasis, look: Smooth
       console.warn('open-bot-avatar: smooth is unavailable, drawing flat', error);
     }
   }
-  return renderer?.(shape, view, look, scale) ?? null;
+  return renderer?.(shape, view, look, scale, sheen) ?? null;
 }

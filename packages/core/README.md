@@ -43,7 +43,7 @@ avatar.destroy();
 | `view` | Extra `{ yaw, pitch }` rotation in radians, relative to the resting view. |
 | `depth` | Volume amount from 0 to 14. Default: 6; 0 is flat. |
 | `reducedMotion` | `true`, `false` or `"system"` (default), which follows `prefers-reduced-motion`. |
-| `material` | The body's finish: `"flat"` (default), or an imported material, `fluffy`, `glass` or `smooth`. See [Materials](#materials). |
+| `material` | The body's finish: `"flat"` (default), or an imported material, `fluffy`, `glass`, `smooth` or `matte`. See [Materials](#materials). |
 | `still` | Render one fixed pose without animation: a static SVG, or for a material one painted canvas. Default: `false`. |
 | `renderer` | `"canvas"` (default) paints each frame to one canvas. `"scene"` mounts a CSS 3D scene with one compositor layer per visible cross-section: more CPU, but less video memory for one avatar several hundred pixels wide. Without canvas support, live avatars use the scene. |
 | `label` | Accessible name. Defaults to the definition's name; `""` marks it decorative. |
@@ -169,7 +169,8 @@ A material is the body's finish. There are three. The [documentation](https://do
 | `"flat"` | Built in. Nothing to import. | Solid color. The default. |
 | `fluffy` | `import { fluffy } from "open-bot-avatar/materials/fluffy"` | A coat of fur with the eyes set into it. |
 | `glass` | `import { glass } from "open-bot-avatar/materials/glass"` | Tinted glass with reflections and refraction inside the body. It does not refract the page behind the avatar. |
-| `smooth` | `import { smooth } from "open-bot-avatar/materials/smooth"` | A solid, softly lit body, like a vinyl toy: the fluffy body without the fur. |
+| `smooth` | `import { smooth } from "open-bot-avatar/materials/smooth"` | A solid, softly lit body with a satin sheen, like a vinyl toy. Shapes are drawn as slabs with rounded edges. |
+| `matte` | `import { matte } from "open-bot-avatar/materials/matte"` | The smooth body without the sheen, with a fine grain like clay. |
 
 Mounting ships the flat renderer only. A material is a value you import and pass as `material`, so a bundler leaves out the ones you don't use:
 
@@ -181,7 +182,7 @@ const avatar = mountAvatar(element, { definition, material: glass });
 avatar.update({ material: "flat" });
 ```
 
-- Fluffy, glass and smooth need the canvas renderer and WebGL2, and draw flat without them. `renderer: "scene"` and `renderAvatarSvg` always draw flat.
+- Fluffy, glass, smooth and matte need the canvas renderer and WebGL2, and draw flat without them. `renderer: "scene"` and `renderAvatarSvg` always draw flat.
 - Importing a material does not create a WebGL context; its first draw does.
 - With `still: true`, a material paints one canvas instead of an SVG.
 - A material is a value, not a name. `material: "fluffy"`, as it was written before, draws flat and logs one warning that names the import. Keep names in storage and links, and map them to the imported values where you render.
