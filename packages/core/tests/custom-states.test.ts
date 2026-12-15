@@ -51,7 +51,7 @@ describe('a state of the host\'s own', () => {
     const idle = computePose({ ...base, state: 'idle' });
     expect(pose).toMatchObject({ sx: 0.99, sy: 1.02, yaw: BASE_YAW, roll: 0, lift: 0, blink: 0, ribbons: 0 });
     expect(pose.marks).toEqual([{ mark: square, weight: 1 }]);
-    expect(pose.eyes).toEqual({ arc: 0, slit: 0 });
+    expect(pose.eyes).toEqual({ arc: 0, slit: 0, sad: 0 });
     expect(computePose({ ...base, state: asking, mood: 'happy' }).eyes.arc).toBe(1);
     expect(computePose({ ...base, state: asking, view: { yaw: 0.4, pitch: 0 } }).yaw).toBeCloseTo(BASE_YAW + 0.4);
     expect(computePose({ ...base, state: leaning, gaze: { x: 1, y: 0 } }).gazeX).toBeGreaterThan(0.5);

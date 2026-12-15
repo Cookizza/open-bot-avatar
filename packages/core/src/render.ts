@@ -21,7 +21,7 @@
  */
 import { mix, oklch, parseHex, toHex, toOklch } from './color.ts';
 import type { Rgb } from './color.ts';
-import { bodyScale, markParts, ribbonPieces, ribbonReach, rimOf } from './effects.ts';
+import { bodyScale, markParts, ribbonPieces, ribbonReach, rimOf, tearDrops } from './effects.ts';
 import type { Rim } from './effects.ts';
 import type { Box } from './effects.ts';
 import { eyePath, plainLook } from './eyes.ts';
@@ -368,6 +368,7 @@ interface EyeState {
   open: number;
   shift: number;
   look: EyeLook;
+  side: -1 | 1;
   /** The plain pill or the plain happy arc, drawn as such; null for every other look (a path). */
   plain: 'pill' | 'arc' | null;
 }
@@ -383,13 +384,13 @@ function eyeStates(p: Prepared, pose: Pose): [EyeState, EyeState] {
   return ([0, 1] as const).map((i) => {
     const squint = i === 0 ? pose.squintL : pose.squintR;
     const open = Math.max(h * Math.max(0.09, (1 - pose.blink) * (1 - squint * 0.4)), w * 0.55);
-    return { x: centers[i][0], y: centers[i][1], w, h, dx, dy, open, shift: (h - open) * 0.18, look: pose.eyes, plain };
+    return { x: centers[i][0], y: centers[i][1], w, h, dx, dy, open, shift: (h - open) * 0.18, look: pose.eyes, side: i === 0 ? -1 : 1, plain };
   }) as [EyeState, EyeState];
 }
 
 /** Where an eye is drawn: with its gaze offset, or without it where a transform applies the gaze. */
 function eyeSpot(e: EyeState, gaze: boolean): EyeSpot {
-  return { x: e.x + (gaze ? e.dx : 0), y: e.y + (gaze ? e.dy : 0), w: e.w, h: e.h, open: e.open, shift: e.shift };
+  return { x: e.x + (gaze ? e.dx : 0), y: e.y + (gaze ? e.dy : 0), w: e.w, h: e.h, open: e.open, shift: e.shift, side: e.side };
 }
 
 function happyArc(e: EyeState): string {
@@ -452,7 +453,7 @@ export type FrameShape =
   | { kind: 'eye'; key: 'eye-0' | 'eye-1'; matrix: Matrix; mark: EyeMark }
   | {
       /**
-       * A piece of a ribbon: fill `d` in `fill`. Each ribbon has a hue of its own, set apart from
+       * A piece of a ribbon, or a sad bot's tear (its key starts `tear-`): fill `d` in `fill`. Each ribbon has a hue of its own, set apart from
        * the body's; a piece `front` of the body is lighter than one behind it.
        */
       kind: 'ribbon';
@@ -554,7 +555,7 @@ export function liveTransform(definition: AvatarDefinition, options: RenderOptio
   const { color, ink } = colors(options);
   const v = viewBasis(pose.yaw, pose.pitch);
   const root = rootMatrix(pose, p.vol.bounds);
-  const hasOverlay = pose.ribbons > 0.01 || pose.marks.length > 0;
+  const hasOverlay = pose.ribbons > 0.01 || pose.marks.length > 0 || pose.tears > 0.01;
   const states = eyeStates(p, pose);
   const eyes: SurfaceEye[] = states.map((e) => ({
     mark: eyeMark({ ...e, dx: 0, dy: 0 }),
@@ -675,6 +676,8 @@ interface Effects {
   body: number;
   ribbons: { d: string; points: [number, number][]; box: Box; front: boolean; fill: string; gradient: RibbonGradient }[];
   marks: { id: string; d: string; box: Box; matrix: M; round: boolean }[];
+  /** A sad bot's tears, each in its eye's face plane, as a drop with a gradient of its own. */
+  tears: { eye: 0 | 1; d: string; box: Box; fill: string; gradient: RibbonGradient }[];
 }
 
 /**
@@ -687,13 +690,27 @@ function markId(shape: string): string {
   return /^[A-Za-z][A-Za-z0-9]*$/.test(shape) ? shape : `m-${hashString(String(shape)).toString(36)}`;
 }
 
-function effectsOf(p: Prepared, pose: Pose, options: RenderOptions, needRibbonPath = true): Effects {
+/** A tear's colours from its point to its bulb: near white, to a pale blue that reads on any body. */
+const TEAR_STOPS = [[246, 252, 255], [196, 230, 255], [140, 200, 250]] as const;
+
+function tearsOf(p: Prepared, pose: Pose, states: readonly EyeState[], time: number, still: boolean, body: number): Effects['tears'] {
+  if (body <= 0) return [];
+  const eyes = states.map((e) => ({ x: e.x + e.dx, y: e.y + e.dy, w: e.w, h: e.h }));
+  return tearDrops(eyes, pose.tears * body, p.seed, time, still).map((t) => {
+    const stops = TEAR_STOPS.map(([r, g, b]) => `rgba(${r},${g},${b},${f(0.95 * t.alpha)})`);
+    return { eye: t.eye, d: t.d, box: t.box, fill: stops[1], gradient: { x1: t.box.x, y1: t.box.y, x2: t.box.x, y2: t.box.y + t.box.h, stops } };
+  });
+}
+
+function effectsOf(p: Prepared, pose: Pose, options: RenderOptions, needRibbonPath = true, states: readonly EyeState[] = []): Effects {
   const b = p.vol.bounds;
   const time = Number.isFinite(options.time) ? (options.time as number) : 0;
   const still = options.reducedMotion === true;
   const [cx, cy] = pivotOf(b);
+  const body = bodyScale(pose.marks);
   return {
-    body: bodyScale(pose.marks),
+    body,
+    tears: tearsOf(p, pose, states, time, still, body),
     // No ribbons are out below a presence of 0.01 (see ribbonPieces), so their rims are not measured for it.
     ribbons: still || pose.ribbons <= 0.01 ? [] : ribbonPieces(b, pose.ribbons, p.seed, time, pose.sweep, pose.cage, ribbonsFollow(pose.cage >= 0.5 ? p.rims().cage : p.rims().work, pose, b), needRibbonPath).map((r) => {
       const hue = ribbonPalette(options.color, p.seed)[r.ribbon];
@@ -747,7 +764,9 @@ function flatFrameFrom(
   const b = vol.bounds;
   const pivot = pivotOf(b);
   const stack = activeStack(v);
-  const fx = effectsOf(p, pose, options, size === undefined);
+  const fx = effectsOf(p, pose, options, size === undefined, states);
+  // A tear lies on its eye's face plane, and goes with it when that turns away.
+  const tears = fx.tears.filter((t) => eyeVisible(v, vol.eyePlanes[t.eye]));
   // The body shrinks toward its center as it gives way to a mark.
   const shrinkMatrix = fx.body > 0 && fx.body < 1 ? about(pivot[0], pivot[1], [fx.body, 0, 0, fx.body, 0, 0]) : null;
   const shrink = (m: M): M => shrinkMatrix ? mul(shrinkMatrix, m) : m;
@@ -789,11 +808,16 @@ function flatFrameFrom(
   // Ribbons and marks stay put while the body moves: their matrices undo the root's motion.
   const fixed = fx.ribbons.length || fx.marks.length ? invert(root) : null;
   // Fill the final array in paint order: back ribbons, sorted body, front ribbons, marks.
-  const shapes = new Array<FrameShape>(items.length + fx.ribbons.length + fx.marks.length);
+  const shapes = new Array<FrameShape>(items.length + tears.length + fx.ribbons.length + fx.marks.length);
   let back = 0;
   for (const r of fx.ribbons) if (!r.front) back++;
   for (let i = 0; i < items.length; i++) shapes[back + i] = items[i].shape;
   let backAt = 0, frontAt = back + items.length;
+  // Tears run down the face, over the body and under whatever passes in front of it. They are
+  // drawn as ribbons are: a filled outline with a gradient.
+  tears.forEach((t, i) => {
+    shapes[frontAt++] = { kind: 'ribbon', key: `tear-${i}`, d: t.d, box: t.box, matrix: shrink(eyeMatrix(v, vol.eyePlanes[t.eye], pivot)), front: true, fill: t.fill, gradient: t.gradient };
+  });
   fx.ribbons.forEach((r, i) => {
     const shape: FrameShape = { kind: 'ribbon', key: `ribbon-${i}`, d: r.d, box: r.box, matrix: fixed as M, front: r.front, fill: r.fill, gradient: r.gradient };
     ribbonPoints.set(shape, r.points);
@@ -992,7 +1016,10 @@ export function sceneFrame(definition: AvatarDefinition, options: RenderOptions 
   const stack = activeStack(v);
   const drawn = sliceCull(v);
   const kept = sliceDetail(p, stack, options.size);
-  const fx = effectsOf(p, pose, options);
+  const fx = effectsOf(p, pose, options, true, states);
+  const root = rootMatrix(pose, p.vol.bounds), pivot = pivotOf(p.vol.bounds);
+  const tears = fx.tears.filter((t) => eyeVisible(v, p.vol.eyePlanes[t.eye]))
+    .map((t) => `<g transform="${mat(mul(root as M, eyeMatrix(v, p.vol.eyePlanes[t.eye], pivot)))}">${ribbonSvg(t.d, t.gradient)}</g>`).join('');
   const piece = (front: boolean) => fx.ribbons.filter((r) => r.front === front).map((r) => ribbonSvg(r.d, r.gradient)).join('');
   let k = 0;
   return {
@@ -1001,7 +1028,7 @@ export function sceneFrame(definition: AvatarDefinition, options: RenderOptions 
     view: (fx.body < 1 ? `scale(${r4(fx.body)}) ` : '') + `rotateX(${r4(pose.pitch)}rad) rotateY(${r4(pose.yaw)}rad)`,
     body: fx.body,
     back: piece(false),
-    front: piece(true) + fx.marks.map((mark) => `<path d="${esc(mark.d)}" transform="${mat(mark.matrix)}"/>`).join(''),
+    front: tears + piece(true) + fx.marks.map((mark) => `<path d="${esc(mark.d)}" transform="${mat(mark.matrix)}"/>`).join(''),
     stack,
     slices: p.vol.parts.flatMap((part) => (stack === 'z' ? part.zSlices : part.xSlices).map((s) => kept[k++] && drawn(s))),
     eyes: states.map((e, i) => ({

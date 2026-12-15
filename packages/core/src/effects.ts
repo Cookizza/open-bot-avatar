@@ -415,3 +415,64 @@ export function bodyScale(marks: readonly PoseMark[]): number {
   const scale = left(marks.reduce((sum, m) => sum + m.weight, 0));
   return marks.some((m) => grown(m.weight) > 0) ? scale : Math.max(scale, left(MARK_FROM));
 }
+
+// ---------------------------------------------------------------------------
+// Tears
+
+/** One tear on its way down the face, in the face plane of its eye (viewBox units). */
+export interface TearDrop {
+  /** 0 the left eye's, 1 the right eye's. */
+  eye: 0 | 1;
+  d: string;
+  box: Box;
+  /** How much of it shows, 0..1: it wells up, and fades as it runs off. */
+  alpha: number;
+}
+
+/** A tear wells up for this long, then runs down for the rest of TEAR_S, seconds. */
+const TEAR_S = 2.3;
+const TEAR_WELL_S = 0.7;
+/** How far a tear runs, as a share of the eye's height. */
+const TEAR_RUN = 1.15;
+
+const n2 = (v: number) => (Math.round(v * 100) / 100).toString();
+
+/** A drop with its point up: `r` the radius of its bulb, centred on (x, y). */
+function dropPath(x: number, y: number, r: number): string {
+  const k = 0.5523 * r, tip = y - 2.1 * r;
+  const p = (px: number, py: number) => `${n2(px)} ${n2(py)}`;
+  return (
+    `M${p(x, tip)}C${p(x + 0.3 * r, y - 1.2 * r)} ${p(x + r, y - 0.6 * r)} ${p(x + r, y)}` +
+    `C${p(x + r, y + k)} ${p(x + k, y + r)} ${p(x, y + r)}C${p(x - k, y + r)} ${p(x - r, y + k)} ${p(x - r, y)}` +
+    `C${p(x - r, y - 0.6 * r)} ${p(x - 0.3 * r, y - 1.2 * r)} ${p(x, tip)}Z`
+  );
+}
+
+/**
+ * The tears of a sad bot at one moment: under each eye a drop wells up at the lower lid, runs
+ * down the cheek and fades, the two eyes out of step. `eyes` are the eyes as drawn (centre with
+ * gaze, neutral size). Held still (reduced motion), one drop sits on each cheek.
+ */
+export function tearDrops(
+  eyes: readonly { x: number; y: number; w: number; h: number }[],
+  presence: number,
+  seed: number,
+  time: number,
+  still: boolean,
+): TearDrop[] {
+  if (!(presence > 0.01)) return [];
+  const drops: TearDrop[] = [];
+  eyes.forEach((e, i) => {
+    const offset = (i ? 0.47 : 0) + (seed % 97) / 97;
+    const into = still ? TEAR_WELL_S + 0.35 * (TEAR_S - TEAR_WELL_S) : (((time / TEAR_S + offset) % 1) + 1) % 1 * TEAR_S;
+    const well = Math.min(1, into / TEAR_WELL_S);
+    const run = Math.max(0, (into - TEAR_WELL_S) / (TEAR_S - TEAR_WELL_S));
+    const r = e.w * 0.34 * (0.35 + 0.65 * well * (2 - well));
+    // It gathers speed as it goes.
+    const x = e.x, y = e.y + e.h * 0.5 + r * 0.9 + e.h * TEAR_RUN * run * run;
+    const alpha = presence * Math.min(1, well * 2.5) * (1 - Math.max(0, (run - 0.45) / 0.55));
+    if (alpha <= 0.01) return;
+    drops.push({ eye: i ? 1 : 0, d: dropPath(x, y, r), box: { x: x - r, y: y - 2.1 * r, w: 2 * r, h: 3.1 * r }, alpha });
+  });
+  return drops;
+}

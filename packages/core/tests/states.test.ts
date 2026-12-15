@@ -37,7 +37,8 @@ describe('state and mood', () => {
     expect(resolveLook({ motion: 'thinking' })).toEqual({ state: 'thinking', mood: 'neutral' });
     expect(resolveLook({ motion: 'happy' })).toEqual({ state: 'idle', mood: 'happy' });
     expect(resolveLook({ motion: 'thinking', state: 'working', mood: 'happy' })).toEqual({ state: 'working', mood: 'happy' });
-    expect(resolveLook({ mood: 'sad' })).toEqual({ state: 'idle', mood: 'neutral' });
+    expect(resolveLook({ mood: 'sad' })).toEqual({ state: 'idle', mood: 'sad' });
+    expect(resolveLook({ mood: 'grumpy' })).toEqual({ state: 'idle', mood: 'neutral' });
     expect(resolveLook({ state: 'nope', mood: 7 })).toEqual({ state: 'idle', mood: 'neutral' });
   });
 

@@ -339,7 +339,7 @@ export function mountAvatar(host: HTMLElement, initial: AvatarOptions): MountedA
         view: p.view,
         reducedMotion,
       };
-      const isCalmState = !step.moving && look.mood !== 'happy' && (look.state === 'idle' || look.state === 'waiting' || look.state === 'done');
+      const isCalmState = !step.moving && look.mood === 'neutral' && (look.state === 'idle' || look.state === 'waiting' || look.state === 'done');
       if (p.renderer !== 'scene' && canvasSupported()) {
         const target = ensureSurface(p);
         const transform = liveTransform(p.definition, { ...options, color: p.color, eyeColor: p.eyeColor });

@@ -36,8 +36,8 @@ export interface AvatarDefinition {
  */
 export type AvatarState = 'idle' | 'thinking' | 'working' | 'waiting' | 'blocked' | 'done';
 
-/** How the bot feels. It shapes the eyes on top of any state; in `idle` a happy bot also hops. */
-export type AvatarMood = 'neutral' | 'happy';
+/** How the bot feels. It shapes the eyes on top of any state; in `idle` a happy bot also hops, and a sad one hangs its head and cries. */
+export type AvatarMood = 'neutral' | 'happy' | 'sad';
 
 /**
  * The single option that came before `state` and `mood`, still accepted: `idle` and `thinking`

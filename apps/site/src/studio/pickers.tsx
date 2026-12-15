@@ -20,6 +20,7 @@ export const STATES: Choice<AvatarState>[] = [
 export const MOODS: Choice<AvatarMood>[] = [
   { value: "neutral", label: "Neutral", hint: "Plain eyes" },
   { value: "happy", label: "Happy", hint: "Smiling arcs; hops when idle" },
+  { value: "sad", label: "Sad", hint: "Drooping eyes and tears; sobs when idle" },
 ];
 
 /* A radio group: one stop in the tab order, arrow keys (and Home/End) move the choice. */

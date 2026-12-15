@@ -15,6 +15,8 @@ export interface EyeLook {
   arc: number;
   /** 0 = the plain pill, 1 = the flat slit of a waiting bot. Never more than `1 - arc`. */
   slit: number;
+  /** 0 = the plain pill, 1 = the drooping eye of a sad bot: its lid slants down to the outside. */
+  sad: number;
 }
 
 export interface Pose {
@@ -51,11 +53,13 @@ export interface Pose {
    * one, and a pose on the way from one state to another may show two. In the order of their ids.
    */
   marks: readonly PoseMark[];
+  /** Presence of the tears a sad bot cries, 0..1 (see tearDrops in effects.ts). */
+  tears: number;
 }
 
 /** Every state and mood, in the order hosts list them. */
 export const STATES: readonly AvatarState[] = ['idle', 'thinking', 'working', 'waiting', 'blocked', 'done'];
-export const MOODS: readonly AvatarMood[] = ['neutral', 'happy'];
+export const MOODS: readonly AvatarMood[] = ['neutral', 'happy', 'sad'];
 
 export function isState(value: unknown): value is AvatarState {
   return STATES.includes(value as AvatarState);
@@ -188,8 +192,8 @@ export function blendPoses(a: Pose, b: Pose, t: number): Pose {
     yaw: m(a.yaw, b.yaw), pitch: m(a.pitch, b.pitch), roll: m(a.roll, b.roll), lift: m(a.lift, b.lift),
     sx: m(a.sx, b.sx), sy: m(a.sy, b.sy), gazeX: m(a.gazeX, b.gazeX), gazeY: m(a.gazeY, b.gazeY),
     blink: m(a.blink, b.blink), squintL: m(a.squintL, b.squintL), squintR: m(a.squintR, b.squintR),
-    eyes: { arc: m(a.eyes.arc, b.eyes.arc), slit: m(a.eyes.slit, b.eyes.slit) },
-    ribbons: m(a.ribbons, b.ribbons), cage, sweep, marks: blendMarks(a.marks, b.marks, m),
+    eyes: { arc: m(a.eyes.arc, b.eyes.arc), slit: m(a.eyes.slit, b.eyes.slit), sad: m(a.eyes.sad, b.eyes.sad) },
+    ribbons: m(a.ribbons, b.ribbons), cage, sweep, marks: blendMarks(a.marks, b.marks, m), tears: m(a.tears, b.tears),
   };
 }
 
@@ -344,10 +348,31 @@ function rest({ seed, t, reducedMotion, sway, wave, base }: Omit<StateContext, '
   return pose;
 }
 
+/** How often a sad bot sobs, seconds. */
+const SOB_S = 3.4;
+
 const STATE_DEFINITIONS: Record<AvatarState, AvatarStateDefinition> = {
   idle: {
     id: 'idle',
     pose(ctx) {
+      if (ctx.mood === 'sad') {
+        // With nothing to do, a sad bot hangs its head, looks at the floor and sobs now and then.
+        const { t, reducedMotion } = ctx;
+        const pose = ctx.rest(1.5);
+        pose.pitch -= 0.09;
+        pose.gazeX *= 0.4;
+        pose.gazeY = clamp(0.5 + 0.3 * pose.gazeY, -1, 1);
+        pose.sy -= 0.02;
+        pose.sx += 0.012;
+        // A sob: two quick shudders that die away, every SOB_S.
+        const into = reducedMotion ? 1 : ((t % SOB_S) + SOB_S) % SOB_S;
+        const sob = into < 0.6 ? Math.sin((TAU * into) / 0.3) * (1 - into / 0.6) : 0;
+        pose.lift -= 0.7 * Math.max(0, sob);
+        pose.sy += 0.022 * sob;
+        pose.sx -= 0.012 * sob;
+        pose.roll += 0.9 * sob;
+        return pose;
+      }
       if (ctx.mood !== 'happy') return ctx.rest();
       // With nothing to do, a happy bot hops.
       const { t, reducedMotion, live, wave } = ctx;
@@ -442,7 +467,7 @@ const STATE_DEFINITIONS: Record<AvatarState, AvatarStateDefinition> = {
       pose.sx = 1 - 0.012 * sigh;
       pose.gazeX = 0.5 + 0.15 * wave(8.2);
       pose.gazeY = 0.1;
-      pose.eyes = { arc: base.eyes.arc, slit: 1 - base.eyes.arc };
+      pose.eyes = { arc: base.eyes.arc, slit: 1 - base.eyes.arc, sad: base.eyes.sad };
       if (!reducedMotion) pose.blink = blinkAt(seed, t * 0.6);
       return pose;
     },
@@ -507,7 +532,7 @@ export function lookOf(given: { state?: unknown; mood?: unknown; motion?: unknow
   return isStateDefinition(given.state) ? { state: given.state, mood: named.mood } : named;
 }
 
-const POSE_NUMBERS = ['yaw', 'pitch', 'roll', 'lift', 'sx', 'sy', 'gazeX', 'gazeY', 'blink', 'squintL', 'squintR', 'ribbons', 'cage', 'sweep'] as const;
+const POSE_NUMBERS = ['yaw', 'pitch', 'roll', 'lift', 'sx', 'sy', 'gazeX', 'gazeY', 'blink', 'squintL', 'squintR', 'ribbons', 'cage', 'sweep', 'tears'] as const;
 
 /**
  * What a state's pose returned, laid over the base pose. A definition is a host's code: a field it
@@ -519,7 +544,7 @@ function laid(base: Pose, given: Partial<Pose> | undefined): Pose {
   if (typeof given !== 'object' || given === null) return pose;
   const number = (v: unknown, or: number) => (typeof v === 'number' && Number.isFinite(v) ? v : or);
   for (const key of POSE_NUMBERS) pose[key] = number(given[key], base[key]);
-  pose.eyes = { arc: number(given.eyes?.arc, base.eyes.arc), slit: number(given.eyes?.slit, base.eyes.slit) };
+  pose.eyes = { arc: number(given.eyes?.arc, base.eyes.arc), slit: number(given.eyes?.slit, base.eyes.slit), sad: number(given.eyes?.sad, base.eyes.sad) };
   if (given.marks !== undefined) pose.marks = poseMarks(given.marks);
   return pose;
 }
@@ -537,7 +562,8 @@ function statePose(input: PoseInput): Pose {
   const base: Pose = {
     yaw: BASE_YAW, pitch: BASE_PITCH, roll: 0, lift: 0, sx: 1, sy: 1,
     gazeX: 0, gazeY: 0, blink: 0, squintL: 0, squintR: 0,
-    eyes: { arc: mood === 'happy' ? 1 : 0, slit: 0 }, ribbons: 0, cage: 0, sweep: 0, marks: [],
+    eyes: { arc: mood === 'happy' ? 1 : 0, slit: 0, sad: mood === 'sad' ? 1 : 0 }, ribbons: 0, cage: 0, sweep: 0, marks: [],
+    tears: mood === 'sad' ? 1 : 0,
   };
   const ctx: Omit<StateContext, 'rest'> = {
     seed, time, t, stateAge: input.stateAge, mood, reducedMotion,
