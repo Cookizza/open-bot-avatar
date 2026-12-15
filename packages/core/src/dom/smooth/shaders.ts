@@ -1,0 +1,144 @@
+/**
+ * The smooth shaders: the body as one solid, softly lit surface, like a vinyl toy, with the eyes
+ * seated in it as glossy beads. It is the fluffy body without its pile, lit for a bare surface.
+ */
+import { SOCKET_PAD } from '../materials/socket.ts';
+
+/** A number as a GLSL float literal. */
+const float = (n: number) => (Number.isInteger(n) ? `${n}.` : `${n}`);
+
+// Distance to the nearer eye's contour, viewBox units, from the eyes' distance tiles (see
+// socket.ts). Coordinates stay on the avatar's front surface, so a socket turns with the head.
+const socketField = `
+uniform highp sampler2D eyeField;
+uniform vec4 eyeRegion[2]; // face-plane center, square span, maximum host depth
+uniform vec2 eyeSize[2];
+const float FAR = ${float(SOCKET_PAD)};
+
+float socketDistance(vec3 p, vec3 normal, out vec2 uv, out vec3 local) {
+  uv = vec2(0.);
+  local = vec3(0.);
+  if (normal.z < .03 || p.z < -.05) return FAR;
+  for (int i = 0; i < 2; i++) {
+    vec4 e = eyeRegion[i];
+    vec2 delta = p.xy - e.xy;
+    if (e.z > 0. && p.z <= e.w && max(abs(delta.x), abs(delta.y)) < e.z * .49) {
+      vec2 coords = delta / e.z;
+      vec2 sampleUV = (coords + .5 + vec2(float(i), 0.)) * vec2(.5, 1.);
+      float d = (textureLod(eyeField, sampleUV, 0.).r - .5) * ${float(2 * SOCKET_PAD)};
+      if (d >= 3.77) continue;
+      uv = sampleUV;
+      local.xy = 2. * delta / max(eyeSize[i], vec2(.01));
+      // As lids close, the bead flattens with the expression.
+      local.z = smoothstep(.35, 1.5, eyeSize[i].y / max(.01, eyeSize[i].x));
+      return d;
+    }
+  }
+  return FAR;
+}`;
+
+export const vertexShader = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 normal;
+uniform mat3 view;
+uniform vec3 pivot, extent;
+uniform float radius;
+out vec3 P, N, V;
+${socketField}
+
+void main() {
+  vec3 n = normalize(normal), p = position;
+  vec3 rounded = (position - pivot) / extent;
+  // Broadly bend the lighting normals across flat front faces of inflated paths.
+  vec3 shadingNormal = normalize(n + .78 * rounded);
+
+  vec2 uv;
+  vec3 local;
+  float d = socketDistance(position, n, uv, local);
+  // A shallow dimple, and the bead's cap rising out of it to just above the surface.
+  float seat = min(1.2, max(0., position.z) * .30);
+  float dome = sqrt(max(0., 1. - dot(local.xy, local.xy)));
+  float cap = mix(smoothstep(0., 1.3, -d), dome, local.z) * smoothstep(-.15, .38, -d);
+  float dimple = 1. - smoothstep(-.15, 1.4, d);
+  p.z += seat * (.75 * cap - .50 * dimple);
+
+  vec3 projected = view * (p - pivot);
+  P = vec3(p.xy, position.z);
+  N = view * shadingNormal;
+  V = normal;
+  gl_Position = vec4(projected.x, -projected.y, -projected.z, radius) / radius;
+}`;
+
+export const fragmentShader = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec3 color, ink;
+uniform mat3 view;
+in vec3 P, N, V;
+out vec4 result;
+${socketField}
+
+void main() {
+  vec3 n = normalize(N);
+  // The key light sits up and to the left of the viewer, as it does for the other materials.
+  vec3 light = normalize(vec3(-.52, -.83, .62));
+  float diffuse = dot(n, light);
+  float wrap = clamp((diffuse + .60) / 1.60, 0., 1.);
+  float lit = wrap * wrap * (3. - 2. * wrap);
+
+  vec2 uv;
+  vec3 local;
+  float d = socketDistance(P, normalize(V), uv, local);
+
+  // Light in linear color. The shaded side keeps its hue and deepens, as a soft, slightly
+  // translucent solid does, where plain black shading would turn it grey.
+  vec3 tint = pow(color, vec3(2.2));
+  vec3 deep = pow(tint, vec3(1.22)) * .50;
+  vec3 body = mix(deep, tint * 1.04, lit);
+  // Sky fill from above, and a little bounce from below.
+  body += tint * (.07 * clamp(-n.y, 0., 1.) + .035 * clamp(n.y, 0., 1.));
+
+  // A soft light behind the right shoulder catches the silhouette.
+  float fresnel = pow(1. - clamp(n.z, 0., 1.), 2.6);
+  float backlit = smoothstep(-.25, .80, dot(n.xy, vec2(.66, -.75)));
+  body += mix(tint, vec3(1.), .30) * .34 * fresnel * backlit;
+  // The far edge falls off, which rounds the form.
+  body *= 1. - .22 * fresnel * (1. - backlit);
+
+  // A satin finish: one broad, soft highlight with a small brighter core.
+  float ndh = max(0., dot(n, normalize(light + vec3(0., 0., 1.))));
+  float highlight = .15 * pow(ndh, 14.) + .11 * pow(ndh, 64.);
+
+  // The dimple around an eye is shaded, most where it meets the bead.
+  float crease = 1. - smoothstep(-.10, 1.7, d);
+  float contact = 1. - smoothstep(-.04, .42, d);
+  body *= (1. - .30 * crease) * (1. - .26 * contact);
+  highlight *= 1. - crease;
+
+  vec3 base = pow(clamp(body + highlight, 0., 1.), vec3(1. / 2.2));
+
+  if (d < 3.7) {
+    // The eye: a glossy bead in the dimple.
+    vec2 curve = local.xy * .94;
+    vec3 dome = normalize(vec3(curve, sqrt(max(.02, 1. - dot(curve, curve)))));
+    vec3 beadNormal = normalize(view * dome);
+    // The high strip reflects mostly the light source. The softer side fill picks up more of the
+    // body's color as the bead turns.
+    vec2 key = beadNormal.xy - vec2(.59, -.865);
+    key = vec2(key.x - .76 * key.y, key.y) / vec2(.55, .70);
+    vec2 fill = beadNormal.xy - vec2(.61, -.195);
+    fill = vec2(fill.x - .37 * fill.y, fill.y) / vec2(.47, 1.01);
+    float stripLight = .42 * exp(-dot(key, key));
+    float sideLight = .13 * exp(-dot(fill, fill));
+    float bounce = .003 + .018 * pow(1. - clamp(beadNormal.z, 0., 1.), 1.6);
+    float inkValue = max(ink.r, max(ink.g, ink.b));
+    vec3 bead = ink * sqrt(inkValue) * (.40 + .24 * beadNormal.z + .24 * inkValue) + color * bounce;
+    vec3 reflection = mix(vec3(1.), color, .28) * stripLight + mix(vec3(1.), color, .72) * sideLight;
+    bead += reflection * smoothstep(-.12, .55, -d);
+    float aa = max(.15, fwidth(d));
+    base = mix(bead, base, smoothstep(-aa * .5, aa * .5, d));
+  }
+  result = vec4(base, 1.);
+}`;

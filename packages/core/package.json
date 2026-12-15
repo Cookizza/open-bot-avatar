@@ -31,6 +31,11 @@
       "open-bot-avatar/source": "./src/dom/materials/glass.ts",
       "types": "./dist/dom/materials/glass.d.ts",
       "default": "./dist/dom/materials/glass.js"
+    },
+    "./materials/smooth": {
+      "open-bot-avatar/source": "./src/dom/materials/smooth.ts",
+      "types": "./dist/dom/materials/smooth.d.ts",
+      "default": "./dist/dom/materials/smooth.js"
     }
   },
   "files": ["dist", "src"],
