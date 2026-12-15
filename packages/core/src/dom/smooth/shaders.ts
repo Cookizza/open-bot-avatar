@@ -45,6 +45,8 @@ layout(location = 1) in vec3 normal;
 uniform mat3 view;
 uniform vec3 pivot, extent;
 uniform float radius;
+uniform float drawn; // 1 for the drawn finish: a flat face, no dimples
+uniform float edge; // the outline's width in viewBox units while drawing its hull, else 0
 out vec3 P, N, V;
 ${socketField}
 
@@ -62,9 +64,15 @@ void main() {
   float dome = sqrt(max(0., 1. - dot(local.xy, local.xy)));
   float cap = mix(smoothstep(0., 1.3, -d), dome, local.z) * smoothstep(-.15, .38, -d);
   float dimple = 1. - smoothstep(-.15, 1.4, d);
-  p.z += seat * (.75 * cap - .50 * dimple);
+  p.z += (1. - drawn) * seat * (.75 * cap - .50 * dimple);
 
   vec3 projected = view * (p - pivot);
+  if (edge > 0.) {
+    // The outline is the body's back faces pushed outwards, which show as a rim around the front.
+    vec2 out2 = (view * n).xy;
+    projected.xy += out2 / max(length(out2), .3) * edge;
+    projected.z -= edge;
+  }
   P = vec3(p.xy, position.z);
   N = view * shadingNormal;
   V = normal;
@@ -77,6 +85,8 @@ precision highp int;
 uniform vec3 color, ink;
 uniform mat3 view;
 uniform float sheen; // 1 satin, 0 matte and grained
+uniform float drawn, edge;
+uniform vec3 pivot, extent;
 in vec3 P, N, V;
 out vec4 result;
 
@@ -100,8 +110,50 @@ float grain(vec3 p) {
 }
 ${socketField}
 
+// The drawn finish, like a flat illustration: a pale fill, a darker line of the same hue around
+// the edge, one hard-edged shade low on the body and one small highlight. Colors stay in sRGB.
+vec3 lineColor() {
+  vec3 line = color * color;
+  // A touch greyer than the fill's hue squared, so the line reads as ink, not neon.
+  return mix(line, vec3(dot(line, vec3(.30, .59, .11))), .28) * .82;
+}
+vec3 drawnBody(vec3 n) {
+  vec2 q = (P.xy - pivot.xy) / extent.xy;
+  // Paler toward the upper left, as the fill's gradient runs in the drawings.
+  float slope = clamp(.5 + .5 * dot(q, vec2(.35, .75)), 0., 1.);
+  vec3 fill = mix(color, vec3(1.), mix(.66, .44, slope));
+  float shade = smoothstep(0., .025, dot(n, normalize(vec3(.30, .85, .25))) - .44);
+  fill = mix(fill, color, .30 * shade);
+  float toLight = dot(n, normalize(vec3(-.55, -.62, .56)));
+  float glint = smoothstep(0., .02, toLight - .80) * (1. - smoothstep(0., .02, toLight - .86));
+  // One short streak on the upper left shoulder, not a ring around the whole edge.
+  glint *= smoothstep(.80, .93, dot(normalize(q + vec2(1e-4)), normalize(vec2(-.62, -.78)))) * step(.35, length(q));
+  fill = mix(fill, vec3(1.), .62 * glint);
+
+  vec2 uv;
+  vec3 local;
+  float d = socketDistance(P, normalize(V), uv, local);
+  if (d < 3.7) {
+    // The eye is drawn in the line's color, with a dot of light while it is open.
+    vec3 eye = lineColor() * .92;
+    float dotOfLight = 1. - smoothstep(.20, .27, length(local.xy - vec2(-.22, -.46)));
+    eye = mix(eye, vec3(1.), dotOfLight * step(.5, local.z) * smoothstep(.5, .9, -d));
+    float aa = max(.15, fwidth(d));
+    fill = mix(eye, fill, smoothstep(-aa * .5, aa * .5, d));
+  }
+  return fill;
+}
+
 void main() {
   vec3 n = normalize(N);
+  if (edge > 0.) {
+    result = vec4(lineColor(), 1.);
+    return;
+  }
+  if (drawn > 0.) {
+    result = vec4(drawnBody(n), 1.);
+    return;
+  }
   float matte = 1. - sheen;
   // The grain tilts the surface a little, so it catches the light as a rough solid does.
   if (matte > 0.) {

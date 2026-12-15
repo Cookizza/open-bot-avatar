@@ -148,8 +148,14 @@ function colorReader(): (color: string) => Rgb {
   };
 }
 
-/** How the surface is finished: 1 is a satin sheen, 0 a matte, grained surface like clay. */
-export type Sheen = 0 | 1;
+/**
+ * How the surface is finished: 1 is a satin sheen, 0 a matte, grained surface like clay, and
+ * 'drawn' a flat fill with a darker outline, like an illustration.
+ */
+export type Sheen = 0 | 1 | 'drawn';
+
+/** The drawn finish's outline, viewBox units wide. */
+const OUTLINE = 1.7;
 
 type Renderer = (shape: MaterialShape, view: ViewBasis, look: SmoothLook, scale: number, sheen: Sheen) => SmoothImage | null;
 
@@ -170,7 +176,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
   const uniform = (name: string) => gl.getUniformLocation(program, name);
   const u = {
     view: uniform('view'), pivot: uniform('pivot'), extent: uniform('extent'), radius: uniform('radius'),
-    sheen: uniform('sheen'), color: uniform('color'), ink: uniform('ink'), eyeRegion: uniform('eyeRegion[0]'), eyeSize: uniform('eyeSize[0]'),
+    sheen: uniform('sheen'), drawn: uniform('drawn'), edge: uniform('edge'), color: uniform('color'), ink: uniform('ink'), eyeRegion: uniform('eyeRegion[0]'), eyeSize: uniform('eyeSize[0]'),
   };
   gl.uniform1i(uniform('eyeField'), 0);
   gl.enable(gl.DEPTH_TEST);
@@ -283,7 +289,7 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
 
   const readColor = colorReader();
   const shown = {
-    geometry: null as Geometry | null, view: null as ViewBasis | null, pixels: 0, sheen: -1, color: '', ink: '',
+    geometry: null as Geometry | null, view: null as ViewBasis | null, pixels: 0, sheen: -1 as Sheen | -1, color: '', ink: '',
     regions: new Float32Array(8), contours: ['', ''],
   };
   let resetQueued = false;
@@ -354,7 +360,9 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     gl.uniform3f(u.pivot, cx, cy, 0);
     gl.uniform3fv(u.extent, geometry.extent);
     gl.uniform1f(u.radius, radius);
-    gl.uniform1f(u.sheen, sheen);
+    gl.uniform1f(u.sheen, sheen === 'drawn' ? 1 : sheen);
+    gl.uniform1f(u.drawn, sheen === 'drawn' ? 1 : 0);
+    gl.uniform1f(u.edge, 0);
     // Rotation by yaw, then pitch, as columns.
     gl.uniformMatrix3fv(u.view, false, [view.cY, view.sY * view.sP, -view.sY * view.cP, 0, view.cP, view.sP, view.sY, -view.cY * view.sP, view.facing]);
 
@@ -365,6 +373,13 @@ function createRenderer(onContextRestored: () => void): Renderer | null {
     const body = scale >= FINE_SOCKETS ? fine : coarse;
     gl.bindVertexArray(vertexArray);
     gl.drawElements(gl.TRIANGLES, body.count, gl.UNSIGNED_INT, 4 * body.start);
+    if (sheen === 'drawn') {
+      // The outline: the faces turned away, pushed out past the body's edge (see the vertex shader).
+      gl.uniform1f(u.edge, OUTLINE);
+      gl.cullFace(gl.FRONT);
+      gl.drawElements(gl.TRIANGLES, body.count, gl.UNSIGNED_INT, 4 * body.start);
+      gl.cullFace(gl.BACK);
+    }
     invalidateAfterTurn();
     return image;
   };
